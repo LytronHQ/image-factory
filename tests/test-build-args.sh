@@ -53,6 +53,8 @@ expect 0  "same override pinned by digest"              "SRC=docker.io/library/d
 expect 0  "non-image build-arg with a Dockerfile"       "VERSION=1.2.3" "$DF"
 expect 71 "Dockerfile that does not exist"              "VERSION=1.2.3" "$ROOT/tests/fixtures/bad/does-not-exist"
 
+expect 1  "override of an ARG that feeds an image ARG" "TAG=latest" "$ROOT/tests/fixtures/good/Dockerfile.arg-indirect"
+
 # An unset BUILD_ARGS is a wiring mistake, not "no build-args".
 got=0
 env -u BUILD_ARGS "$GATE" >/dev/null 2>&1 || got=$?
@@ -67,5 +69,5 @@ fi
 echo ""
 echo "build-arg gate self-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1
-[ "$PASS" -eq 19 ] || { echo "expected 19 cases, ran $PASS" >&2; exit 71; }
+[ "$PASS" -eq 20 ] || { echo "expected 20 cases, ran $PASS" >&2; exit 71; }
 echo "OK"

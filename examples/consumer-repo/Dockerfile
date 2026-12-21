@@ -7,7 +7,7 @@
 # 'scripts/pin.sh Dockerfile ghcr.io/lytronhq/base@sha256:<digest>' and commit
 # the result (see README.md). There is no floating tag to drift underneath you.
 
-FROM ghcr.io/lytronhq/base@sha256:87a258218c5104d17500464175c95cf9553686da1cc614d3c142d2a1a08f46e5
+FROM ghcr.io/lytronhq/base@sha256:fd0f596c96a48276956dbe3983d942ac8ca5291784fea703e6ac20a3f479435e
 
 COPY --chown=65532:65532 app.sh /app/app.sh
 

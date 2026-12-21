@@ -148,10 +148,13 @@ require_supported_syntax() {
 # dockerfile_image_arg_names <file> - print, one per line, every variable name
 # that appears inside an image reference (FROM, COPY/ADD --from=, RUN
 # --mount=...,from=). A build-arg with one of these names replaces an image
-# reference at build time, whatever the name is.
+# reference at build time, whatever the name is. So does one that feeds such a
+# variable's default (ARG IMG=busybox:${TAG}).
 dockerfile_image_arg_names() {
   local f=$1 line kw rest t part
   local -a toks mparts refs
+  local tok name
+  local -A defaults=() found=()
   while IFS= read -r line; do
     [[ $line =~ ^[[:space:]]*# ]] && continue
     kw=""; rest=""
@@ -159,6 +162,13 @@ dockerfile_image_arg_names() {
     if [ "${kw,,}" = onbuild ]; then read -r kw rest <<<"$rest" || true; fi
     refs=()
     case ${kw,,} in
+      arg)
+        for tok in $rest; do
+          [[ $tok == *=* ]] || continue
+          name=${tok%%=*}
+          [ -z "$name" ] || defaults[$name]+=" ${tok#*=}"
+        done
+        ;;
       from)
         toks=()
         for t in $rest; do [[ $t == --* ]] || toks+=("$t"); done
@@ -182,9 +192,24 @@ dockerfile_image_arg_names() {
     esac
     for t in "${refs[@]}"; do
       while [[ $t =~ \$\{?([A-Za-z_][A-Za-z0-9_]*) ]]; do
-        printf '%s\n' "${BASH_REMATCH[1]}"
+        found[${BASH_REMATCH[1]}]=1
         t=${t/"${BASH_REMATCH[0]}"/}
       done
     done
   done < <(read_logical_lines "$f")
+
+  local -a queue=("${!found[@]}")
+  while [ "${#queue[@]}" -gt 0 ]; do
+    name=${queue[0]}
+    queue=("${queue[@]:1}")
+    printf '%s\n' "$name"
+    t=${defaults[$name]-}
+    while [[ $t =~ \$\{?([A-Za-z_][A-Za-z0-9_]*) ]]; do
+      if [[ -z ${found[${BASH_REMATCH[1]}]+set} ]]; then
+        found[${BASH_REMATCH[1]}]=1
+        queue+=("${BASH_REMATCH[1]}")
+      fi
+      t=${t/"${BASH_REMATCH[0]}"/}
+    done
+  done
 }

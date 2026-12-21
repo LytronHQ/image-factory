@@ -110,6 +110,13 @@ run 0  "a bare image name is resolved, a stage name is not" \
   $'FROM debian AS build\nFROM build' \
   $'FROM debian@'"$D2"$' AS build\nFROM build'
 
+run 0  "a stage named on a continuation line stays a stage" \
+  $'FROM debian:12-slim@'"$D1"$' \\\n    AS debian\nFROM debian' SAME
+
+run 0  "upper-case and // syntax lines are pinned" \
+  $'//SYNTAX=docker/dockerfile:1.10.0\nFROM debian:12-slim@'"$D1" \
+  $'//SYNTAX=docker/dockerfile:1.10.0@'"$D1"$'\nFROM debian:12-slim@'"$D1"
+
 # No resolver at all must stop before touching anything.
 f="$TMP/Dockerfile"; printf 'FROM debian:12-slim\n' > "$f"; got=0
 out=$(PATH="$TMP/nobin" "$BASH" "$PIN" "$f" 2>&1) || got=$?
@@ -124,5 +131,5 @@ report "$ok" "no Dockerfile argument" "exit $got" "$out"
 echo ""
 echo "pin.sh self-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1
-[ "$PASS" -eq 16 ] || { echo "expected 16 cases, ran $PASS" >&2; exit 71; }
+[ "$PASS" -eq 18 ] || { echo "expected 18 cases, ran $PASS" >&2; exit 71; }
 echo "OK"

@@ -146,17 +146,18 @@ while IFS= read -r line; do
   done
 done < <(read_logical_lines "$FILE")
 
-SYNTAX_RE='^[[:space:]]*#[[:space:]]*[Ss][Yy][Nn][Tt][Aa][Xx][[:space:]]*=[[:space:]]*([^[:space:]]+)'
+SYNTAX_RE='^[[:space:]]*(#|//)[[:space:]]*[Ss][Yy][Nn][Tt][Aa][Xx][[:space:]]*=[[:space:]]*([^[:space:]]+)'
 ARG_RE='^[[:space:]]*[Aa][Rr][Gg][[:space:]]+([A-Za-z_][A-Za-z0-9_]*)="?([^"[:space:]]+)'
 FROM_RE='^[[:space:]]*[Ff][Rr][Oo][Mm][[:space:]]+(.*)$'
 
 changed=0
 matched=0
+acc=""
 for i in "${!LINES[@]}"; do
   line=${LINES[$i]}
   ref=""
   if [[ $line =~ $SYNTAX_RE ]]; then
-    ref=${BASH_REMATCH[1]}
+    ref=${BASH_REMATCH[2]}
   elif [[ $line =~ $ARG_RE ]]; then
     [[ -z ${REF_ARGS[${BASH_REMATCH[1]}]+set} ]] || ref=${BASH_REMATCH[2]}
   elif [[ $line =~ $FROM_RE ]]; then
@@ -167,11 +168,22 @@ for i in "${!LINES[@]}"; do
   fi
   if [ -n "$ref" ]; then decide "$ref"; else NEW=""; fi
   # A stage name exists only for the lines after the FROM that declares it.
-  if [[ $line =~ $FROM_RE ]]; then
-    read -ra toks <<< "${BASH_REMATCH[1]}"
-    for ((j = 0; j + 1 < ${#toks[@]}; j++)); do
-      if [ "${toks[j],,}" = as ]; then STAGES[${toks[j+1],,}]=1; fi
-    done
+  # The name may be on a continuation line, so wait for the whole instruction:
+  # missing it pinned a stage name as a Docker Hub image.
+  code=${line%$'\r'}
+  [ "$i" -ne 0 ] || code=${code#$'\xef\xbb\xbf'}
+  if [[ ! $code =~ ^[[:space:]]*# ]] && { [ -z "$acc" ] || [[ ! $code =~ ^[[:space:]]*$ ]]; }; then
+    if [[ $code =~ \\[[:space:]]*$ ]]; then
+      acc+=${code%\\*}
+    else
+      if [[ $acc$code =~ $FROM_RE ]]; then
+        read -ra toks <<< "${BASH_REMATCH[1]}"
+        for ((j = 0; j + 1 < ${#toks[@]}; j++)); do
+          if [ "${toks[j],,}" = as ]; then STAGES[${toks[j+1],,}]=1; fi
+        done
+      fi
+      acc=""
+    fi
   fi
   [ -n "$NEW" ] || continue
   matched=$((matched + 1))
