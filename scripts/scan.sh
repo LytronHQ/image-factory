@@ -31,6 +31,8 @@ done
 
 [ -n "$IMAGE" ] || die "$EX_USAGE" "--image is required"
 [ -n "$OUT" ]   || die "$EX_USAGE" "--out is required"
+# A decimal made "[ -lt ]" error out, which skipped the floor and passed (#26).
+[[ $MIN_PKGS =~ ^[0-9]+$ ]] || die "$EX_USAGE" "--min-packages must be a whole number, got '$MIN_PKGS'"
 case $IMAGE in
   *@sha256:*) : ;;
   *) die "$EX_USAGE" "--image must be a digest reference, got '$IMAGE'" ;;
@@ -48,10 +50,14 @@ if [ -n "$EXC" ] && [ -f "$EXC" ]; then
   now=$(date -u +%s)
   expired=()
   live_json_lines=""
-  while IFS=$'\t' read -r id pkg reason expires; do
-    [ -n "$id" ]      || die "$EX_USAGE" "$EXC: an exception has no 'id'"
-    [ -n "$reason" ]  || die "$EX_USAGE" "$EXC: exception $id has no 'reason'"
-    [ -n "$expires" ] || die "$EX_USAGE" "$EXC: exception $id has no 'expires'"
+  # A missing field must not shift the columns or default to "every package".
+  jq -e 'all(.exceptions[]; [.id, .package, .reason, .expires, .owner]
+           | all(type == "string" and length > 0))' "$EXC" >/dev/null 2>&1 \
+    || die "$EX_USAGE" "$EXC: every exception needs 'id', 'package', 'reason', 'expires' and 'owner'"
+  while IFS=$'\t' read -r id pkg expires; do
+    # "next year" is re-evaluated on every run and so never expires (#26).
+    [[ $expires =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
+      || die "$EX_USAGE" "$EXC: exception $id: 'expires' must be YYYY-MM-DD, got '$expires'"
     exp=$(date -u -d "$expires" +%s 2>/dev/null) \
       || die "$EX_USAGE" "$EXC: exception $id has an unparseable expiry '$expires'"
     if [ "$exp" -lt "$now" ]; then
@@ -59,7 +65,7 @@ if [ -n "$EXC" ] && [ -f "$EXC" ]; then
     else
       live_json_lines+=$(jq -cn --arg id "$id" --arg pkg "$pkg" '{id:$id,package:$pkg}')$'\n'
     fi
-  done < <(jq -r '.exceptions[] | [.id, (.package // "*"), (.reason // ""), (.expires // "")] | @tsv' "$EXC")
+  done < <(jq -r '.exceptions[] | [.id, .package, .expires] | @tsv' "$EXC")
 
   if [ "${#expired[@]}" -gt 0 ]; then
     printf 'EXPIRED EXCEPTION  %s\n' "${expired[@]}" >&2

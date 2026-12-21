@@ -143,6 +143,8 @@ check_file() {
   local f=$1
   [ -r "$f" ] || die "$EX_NO_INPUT" "cannot read $f"
 
+  require_supported_syntax "$f"
+
   ARGMAP=()
   GLOBALARGS=()
   STAGEARGS=()
@@ -154,7 +156,8 @@ check_file() {
   while IFS= read -r lline; do
     n=$((n + 1))
 
-    if [[ $lline =~ ^[[:space:]]*#[[:space:]]*syntax[[:space:]]*= ]]; then
+    # "#" or "//", in any case: BuildKit's frontend detection accepts all of it.
+    if [[ ${lline,,} =~ ^[[:space:]]*(#|//)[[:space:]]*syntax[[:space:]]*= ]]; then
       sref=$(trim "${lline#*=}")
       REFS_CHECKED=$((REFS_CHECKED + 1))
       if [[ $sref =~ $ZERO_DIGEST_SUFFIX ]]; then
@@ -173,6 +176,8 @@ check_file() {
     kw=""; rest=""
     read -r kw rest <<<"$lline" || true
     [ -n "$kw" ] || continue
+    # An ONBUILD trigger runs in a later stage of this same file.
+    if [ "${kw,,}" = onbuild ]; then read -r kw rest <<<"$rest" || true; fi
 
     case ${kw,,} in
       arg)
@@ -207,6 +212,7 @@ check_file() {
       copy|run|add)
         use_args stage
         for t in $rest; do
+          t=${t//\"/}; t=${t//\'/}; t=${t//\\/}
           case $t in
             --from=*)
               check_ref "$f:$n (--from)" "${t#--from=}" || true

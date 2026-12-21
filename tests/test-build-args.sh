@@ -41,6 +41,8 @@ expect 1  "*_BASE build-arg with a tag"                 "RUNTIME_BASE=debian:12-
 expect 1  "one good build-arg and one bad"              "BASE_IMAGE=ghcr.io/o/base@$D"$'\n'"OTHER_IMAGE=alpine:3"
 expect 64 "line that is not KEY=VALUE"                  "BASE_IMAGE"
 expect 1  "lowercase image key with a tag"              "base_image=debian:12-slim"
+expect 1  "BUILDKIT_SYNTAX swaps in a mutable frontend"  "BUILDKIT_SYNTAX=docker/dockerfile:1.9"
+expect 0  "BUILDKIT_SYNTAX pinned by digest"            "BUILDKIT_SYNTAX=docker/dockerfile@$D"
 
 # With the Dockerfile, any build-arg that overrides an ARG used in an image
 # position is an image build-arg, whatever its name (audit 2026-11-02: SRC=tag
@@ -65,5 +67,5 @@ fi
 echo ""
 echo "build-arg gate self-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1
-[ "$PASS" -eq 17 ] || { echo "expected 17 cases, ran $PASS" >&2; exit 71; }
+[ "$PASS" -eq 19 ] || { echo "expected 19 cases, ran $PASS" >&2; exit 71; }
 echo "OK"

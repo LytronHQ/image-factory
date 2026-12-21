@@ -32,6 +32,7 @@ docker/dockerfile:1.10.0 $D1
 debian:12-slim $D2
 ghcr.io/o/base:sha-abc $D3
 ghcr.io/o/base@$D3 $D3
+debian $D2
 broken:tag $Z
 TABLE
 export CRANE_STUB_TABLE="$TMP/table"
@@ -65,8 +66,8 @@ run 0  "all-zero placeholders are resolved from their tag" \
   $'# syntax=docker/dockerfile:1.10.0@'"$D1"$'\nFROM debian:12-slim@'"$D2"
 
 run 0  "quoted ARG default is pinned inside the quotes" \
-  'ARG BASE_IMAGE="debian:12-slim"' \
-  'ARG BASE_IMAGE="debian:12-slim@'"$D2"'"'
+  $'ARG BASE_IMAGE="debian:12-slim"\nFROM ${BASE_IMAGE}' \
+  $'ARG BASE_IMAGE="debian:12-slim@'"$D2"$'"\nFROM ${BASE_IMAGE}'
 
 run 0  "a real digest is left alone" \
   "FROM debian:12-slim@$D3" SAME
@@ -97,6 +98,18 @@ run 72 "placeholder with no tag is not guessed" \
 run 72 "resolver returning the all-zero digest is refused" \
   "FROM broken:tag" SAME
 
+# An ARG is an image only if an image reference uses it, whatever its name (#27).
+run 0  "an ARG no FROM uses is not an image" \
+  $'ARG DATABASE=debian:12-slim\nFROM debian:12-slim@'"$D1" SAME
+
+run 0  "an image ARG with any name is pinned" \
+  $'ARG SRC=debian:12-slim\nFROM ${SRC}' \
+  $'ARG SRC=debian:12-slim@'"$D2"$'\nFROM ${SRC}'
+
+run 0  "a bare image name is resolved, a stage name is not" \
+  $'FROM debian AS build\nFROM build' \
+  $'FROM debian@'"$D2"$' AS build\nFROM build'
+
 # No resolver at all must stop before touching anything.
 f="$TMP/Dockerfile"; printf 'FROM debian:12-slim\n' > "$f"; got=0
 out=$(PATH="$TMP/nobin" "$BASH" "$PIN" "$f" 2>&1) || got=$?
@@ -111,5 +124,5 @@ report "$ok" "no Dockerfile argument" "exit $got" "$out"
 echo ""
 echo "pin.sh self-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1
-[ "$PASS" -eq 13 ] || { echo "expected 13 cases, ran $PASS" >&2; exit 71; }
+[ "$PASS" -eq 16 ] || { echo "expected 16 cases, ran $PASS" >&2; exit 71; }
 echo "OK"

@@ -31,6 +31,8 @@ done
 
 [ -n "$IMAGE" ] || die "$EX_USAGE" "--image is required"
 [ -n "$OUT" ]   || die "$EX_USAGE" "--out is required"
+# A decimal made "[ -lt ]" error out, which skipped the floor and passed (#26).
+[[ $MIN_PKGS =~ ^[0-9]+$ ]] || die "$EX_USAGE" "--min-packages must be a whole number, got '$MIN_PKGS'"
 case $IMAGE in
   *@sha256:*) : ;;
   *) die "$EX_USAGE" "--image must be a digest reference, got '$IMAGE'" ;;

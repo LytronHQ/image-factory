@@ -25,11 +25,11 @@ Each of these is enforced by a job that fails the build, and by a check in
 
 | Guarantee | How it is enforced |
 |---|---|
-| Every image reference used to build is immutable | `scripts/assert-pinned-digests.sh` rejects any `FROM`, `COPY --from=`, `RUN --mount=from=` or `# syntax=` that is not `@sha256:<64 hex>`, including ones hidden behind an `ARG` (resolved with BuildKit's scoping: a `FROM` sees only `ARG`s declared before the first `FROM`), and rejects the all-zero placeholder digest |
-| A build-arg cannot smuggle in a tag | `scripts/assert-build-args.sh` requires every `*_IMAGE` / `*_BASE` build-arg (any case), and every build-arg that names an `ARG` the Dockerfile uses in an image reference, to be `<name>@sha256:<64 lowercase hex>`, not the all-zero placeholder, before the build starts |
+| Every image reference used to build is immutable | `scripts/assert-pinned-digests.sh` rejects any `FROM`, `COPY --from=`, `RUN --mount=from=` or `# syntax=` that is not `@sha256:<64 hex>`, including ones hidden behind `ONBUILD` or an `ARG` (resolved with BuildKit's scoping: a `FROM` sees only `ARG`s declared before the first `FROM`), rejects the all-zero placeholder digest, and refuses a non-default `# escape=` directive or a JSON frontend header |
+| A build-arg cannot smuggle in a tag | `scripts/assert-build-args.sh` requires every `*_IMAGE` / `*_BASE` / `BUILDKIT_SYNTAX` build-arg (any case), and every build-arg that names an `ARG` the Dockerfile uses in an image reference, to be `<name>@sha256:<64 lowercase hex>`, not the all-zero placeholder, before the build starts |
 | No fixable HIGH or CRITICAL vulnerability at build time | Trivy scans the **pushed** image pulled from the registry; fixable HIGH/CRITICAL fails the build |
 | Unfixable findings are visible, not swallowed | recorded in `unfixable.json` and printed in the job summary |
-| An accepted finding has a reason and an end date | exceptions carry `reason` and `expires`; an expired entry fails the build with exit 73 |
+| An accepted finding has a reason and an end date | exceptions carry `id`, `package`, `reason`, `owner` and an `expires` date as `YYYY-MM-DD`; an expired entry fails the build with exit 73 |
 | The SBOM describes the published artefact | Syft runs against `registry:<image>@<digest>`, never the build context |
 | The SBOM is not empty | package count must exceed the configured floor, and SPDX and CycloneDX must agree |
 | The image and its SBOMs are signed | Cosign keyless via GitHub OIDC; SBOMs as signed in-toto attestations |
@@ -65,6 +65,14 @@ no claim.
   the SLSA GitHub generator on a GitHub-hosted runner. Read its own
   documentation for what level that gives you under your threat model. This
   README will not launder that into a badge.
+- **Only image references are pinned.** `RUN` steps fetch Debian packages from
+  the mirrors at build time, with no version pinned. `ADD <url>`,
+  `ADD <git>#<branch>` and `curl`/`wget` in a Dockerfile are not checked by any
+  gate.
+- **Cosign in CI is updated by hand.** `build-image.yml` sets `cosign-release`,
+  because `cosign-installer` publishes no floating `v4` tag and Dependabot does
+  not watch that input. To verify, use Cosign 2.6.6, 3.1.6 or newer; older
+  releases have published advisories.
 - **Upstream trust is unchanged.** Pinning a digest makes the base immutable.
   It does not make it trustworthy. If the Debian image you pinned was already
   compromised, this pipeline will faithfully sign and attest the compromise.
