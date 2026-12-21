@@ -67,6 +67,49 @@ run 0  "unfixable CRITICAL is recorded"      "$TMP/r-unfixable.json" -
 run 0  "LOW findings do not block"           "$TMP/r-low.json"       -
 run 71 "zero packages is not a clean scan"   "$TMP/r-empty.json"     -
 
+# Exceptions that would never expire, or are missing a required field (#26).
+mkexc() { jq -n --arg e "$future" "{exceptions:[{id:\"CVE-2026-1\",package:\"zlib1g\",reason:\"r\",expires:\$e,owner:\"m\"} $2]}" > "$TMP/$1"; }
+mkexc exc-relative.json '| .expires = "next year"'
+mkexc exc-noowner.json  '| del(.owner)'
+mkexc exc-nopkg.json    '| del(.package)'
+run 64 "relative expiry never expires"       "$TMP/r-fixable.json"   "$TMP/exc-relative.json"
+run 64 "exception without an owner"          "$TMP/r-fixable.json"   "$TMP/exc-noowner.json"
+run 64 "exception without a package"         "$TMP/r-fixable.json"   "$TMP/exc-nopkg.json"
+
+# A decimal floor must not switch the floor off (#26). Same for sbom.sh, whose
+# argument check runs before it needs syft.
+for script in "$SCAN" "$ROOT/scripts/sbom.sh"; do
+  got=0
+  TRIVY_STUB_REPORT="$TMP/r-low.json" "$script" --image "$IMG" --out "$TMP/out" --min-packages 3.5 >/dev/null 2>&1 || got=$?
+  if [ "$got" -eq 64 ]; then
+    printf 'PASS  %-42s exit 64\n' "decimal --min-packages: ${script##*/}"; PASS=$((PASS+1))
+  else
+    printf 'FAIL  %-42s want 64 got %s\n' "decimal --min-packages: ${script##*/}" "$got"; FAIL=$((FAIL+1))
+  fi
+done
+
+# CI checks the committed exceptions file with its own inline script; run that
+# very script against the same bad input.
+step=$(awk '/name: the exceptions file is well formed/{f=1;next} f&&/run: \|/{r=1;next}
+  r{ if ($0 != "" && $0 !~ /^          /) exit; print substr($0,11) }' "$ROOT/.github/workflows/ci.yml")
+[ -n "$step" ] || { echo "could not extract the exceptions step from ci.yml" >&2; exit 71; }
+mkdir -p "$TMP/ci/.github/image-factory"
+ci_case() { # ci_case <expected-code> <label> <exceptions-file>
+  local got=0
+  cp "$3" "$TMP/ci/.github/image-factory/exceptions.json"
+  ( cd "$TMP/ci" && bash -c "$step" ) >/dev/null 2>&1 || got=$?
+  if [ "$got" -eq "$1" ]; then
+    printf 'PASS  %-42s exit %s\n' "$2" "$got"; PASS=$((PASS+1))
+  else
+    printf 'FAIL  %-42s want %s got %s\n' "$2" "$1" "$got"; FAIL=$((FAIL+1))
+  fi
+}
+ci_case 0  "ci.yml: a complete exception"         "$TMP/exc-live.json"
+ci_case 64 "ci.yml: relative expiry"              "$TMP/exc-relative.json"
+ci_case 64 "ci.yml: no owner"                     "$TMP/exc-noowner.json"
+ci_case 64 "ci.yml: no package"                   "$TMP/exc-nopkg.json"
+ci_case 73 "ci.yml: expired"                      "$TMP/exc-expired.json"
+
 # The unfixable case must have actually recorded something, not just passed.
 rm -rf "$TMP/out"
 TRIVY_STUB_REPORT="$TMP/r-unfixable.json" "$SCAN" --image "$IMG" --out "$TMP/out" >/dev/null 2>&1
@@ -80,5 +123,5 @@ fi
 echo ""
 echo "scan policy self-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1
-[ "$PASS" -eq 8 ] || { echo "expected 8 cases, ran $PASS" >&2; exit 71; }
+[ "$PASS" -eq 18 ] || { echo "expected 18 cases, ran $PASS" >&2; exit 71; }
 echo "OK"

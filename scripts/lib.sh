@@ -97,13 +97,23 @@ step_summary() {
   cat "$1" >> "$GITHUB_STEP_SUMMARY"
 }
 
-# Join backslash continuations so that flags split across lines are seen.
+# Split a Dockerfile into instructions the way BuildKit does. Each difference
+# from BuildKit is a place to hide a FROM from the gates (#25): comment lines are
+# removed before continuations are joined (so a comment never continues), blank
+# lines do not end a continuation, only the trailing backslash is dropped, the
+# pieces are joined with nothing between them, and a leading BOM is ignored.
 read_logical_lines() {
-  local f=$1 acc="" line
+  local f=$1 acc="" line first=1
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
+    if [ "$first" -eq 1 ]; then line=${line#$'\xef\xbb\xbf'}; first=0; fi
+    if [[ $line =~ ^[[:space:]]*# ]]; then
+      [ -n "$acc" ] || printf '%s\n' "$line"
+      continue
+    fi
+    if [ -n "$acc" ] && [[ $line =~ ^[[:space:]]*$ ]]; then continue; fi
     if [[ $line =~ \\[[:space:]]*$ ]]; then
-      acc+="${line%%\\*} "
+      acc+=${line%\\*}
       continue
     fi
     printf '%s\n' "$acc$line"
@@ -112,19 +122,53 @@ read_logical_lines() {
   [ -z "$acc" ] || printf '%s\n' "$acc"
 }
 
+# require_supported_syntax <file> - refuse the forms that change how BuildKit
+# reads the rest of the file, instead of modelling them: a non-default "escape"
+# parser directive, and a JSON frontend header.
+require_supported_syntax() {
+  local f=$1 line first=1 value
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    if [ "$first" -eq 1 ]; then
+      line=${line#$'\xef\xbb\xbf'}
+      first=0
+      [[ $line != '#!'* ]] || continue
+      [[ ! $line =~ ^[[:space:]]*\{ ]] \
+        || die "$EX_POLICY" "$f starts with '{': a JSON frontend header is not supported"
+    fi
+    # Parser directives only count at the top, before anything else.
+    [[ $line =~ ^[[:space:]]*#[[:space:]]*([A-Za-z]+)[[:space:]]*=[[:space:]]*(.*)$ ]] || break
+    value=$(trim "${BASH_REMATCH[2]}")
+    if [ "${BASH_REMATCH[1],,}" = escape ] && [ "$value" != "\\" ]; then
+      die "$EX_POLICY" "$f sets the escape character to '$value': only the default backslash is supported"
+    fi
+  done < "$f"
+}
+
 # dockerfile_image_arg_names <file> - print, one per line, every variable name
 # that appears inside an image reference (FROM, COPY/ADD --from=, RUN
 # --mount=...,from=). A build-arg with one of these names replaces an image
-# reference at build time, whatever the name is.
+# reference at build time, whatever the name is. So does one that feeds such a
+# variable's default (ARG IMG=busybox:${TAG}).
 dockerfile_image_arg_names() {
   local f=$1 line kw rest t part
   local -a toks mparts refs
+  local tok name
+  local -A defaults=() found=()
   while IFS= read -r line; do
     [[ $line =~ ^[[:space:]]*# ]] && continue
     kw=""; rest=""
     read -r kw rest <<<"$line" || true
+    if [ "${kw,,}" = onbuild ]; then read -r kw rest <<<"$rest" || true; fi
     refs=()
     case ${kw,,} in
+      arg)
+        for tok in $rest; do
+          [[ $tok == *=* ]] || continue
+          name=${tok%%=*}
+          [ -z "$name" ] || defaults[$name]+=" ${tok#*=}"
+        done
+        ;;
       from)
         toks=()
         for t in $rest; do [[ $t == --* ]] || toks+=("$t"); done
@@ -132,6 +176,7 @@ dockerfile_image_arg_names() {
         ;;
       copy|run|add)
         for t in $rest; do
+          t=${t//\"/}; t=${t//\'/}; t=${t//\\/}
           case $t in
             --from=*) refs+=("${t#--from=}") ;;
             --mount=*)
@@ -147,9 +192,24 @@ dockerfile_image_arg_names() {
     esac
     for t in "${refs[@]}"; do
       while [[ $t =~ \$\{?([A-Za-z_][A-Za-z0-9_]*) ]]; do
-        printf '%s\n' "${BASH_REMATCH[1]}"
+        found[${BASH_REMATCH[1]}]=1
         t=${t/"${BASH_REMATCH[0]}"/}
       done
     done
   done < <(read_logical_lines "$f")
+
+  local -a queue=("${!found[@]}")
+  while [ "${#queue[@]}" -gt 0 ]; do
+    name=${queue[0]}
+    queue=("${queue[@]:1}")
+    printf '%s\n' "$name"
+    t=${defaults[$name]-}
+    while [[ $t =~ \$\{?([A-Za-z_][A-Za-z0-9_]*) ]]; do
+      if [[ -z ${found[${BASH_REMATCH[1]}]+set} ]]; then
+        found[${BASH_REMATCH[1]}]=1
+        queue+=("${BASH_REMATCH[1]}")
+      fi
+      t=${t/"${BASH_REMATCH[0]}"/}
+    done
+  done
 }

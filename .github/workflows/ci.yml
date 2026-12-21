@@ -55,12 +55,15 @@ jobs:
           jq -e 'type == "object" and (.exceptions | type == "array")' "$f" >/dev/null
           now=$(date -u +%s)
           expired=0
-          while IFS=$'\t' read -r id expires reason; do
-            [ -n "$id" ] || continue
-            [ -n "$reason" ] || { echo "::error::exception $id has no reason"; exit 64; }
+          jq -e 'all(.exceptions[]; [.id, .package, .reason, .expires, .owner]
+                 | all(type == "string" and length > 0))' "$f" >/dev/null \
+            || { echo "::error::every exception needs id, package, reason, expires and owner"; exit 64; }
+          while IFS=$'\t' read -r id expires; do
+            [[ $expires =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
+              || { echo "::error::exception $id: expires must be YYYY-MM-DD"; exit 64; }
             e=$(date -u -d "$expires" +%s) || { echo "::error::exception $id has a bad expiry"; exit 64; }
             if [ "$e" -lt "$now" ]; then echo "::error::exception $id expired on $expires"; expired=1; fi
-          done < <(jq -r '.exceptions[]? | [.id, (.expires // ""), (.reason // "")] | @tsv' "$f")
+          done < <(jq -r '.exceptions[] | [.id, .expires] | @tsv' "$f")
           [ "$expired" -eq 0 ] || exit 73
           echo "exceptions: $(jq '.exceptions | length' "$f")"
 

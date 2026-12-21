@@ -46,6 +46,26 @@ expect 1  "all-zero placeholder syntax directive"       "$FIX/bad/Dockerfile.zer
 expect 71 "file with no FROM at all"                    "$FIX/bad/Dockerfile.no-from"
 expect 71 "missing file"                                "$FIX/bad/does-not-exist"
 
+# Forms BuildKit reads differently from a naive line reader (#25).
+expect 1  "comment ending in backslash hides no FROM" "$FIX/bad/Dockerfile.comment-continuation"
+expect 1  "non-default escape directive" "$FIX/bad/Dockerfile.escape-directive"
+expect 1  "upper-case SYNTAX directive" "$FIX/bad/Dockerfile.syntax-uppercase"
+expect 1  "//syntax= frontend" "$FIX/bad/Dockerfile.syntax-slashes"
+expect 1  "JSON frontend header" "$FIX/bad/Dockerfile.syntax-json"
+expect 1  "--from split across lines" "$FIX/bad/Dockerfile.split-flag"
+expect 1  "blank line inside a continuation" "$FIX/bad/Dockerfile.blank-in-continuation"
+expect 1  "FROM behind a byte-order mark" "$FIX/bad/Dockerfile.bom"
+expect 1  "ONBUILD COPY --from with a tag" "$FIX/bad/Dockerfile.onbuild-copy-from"
+expect 1  "quoted --from flag" "$FIX/bad/Dockerfile.quoted-flag"
+
+# ARG handling the way BuildKit does it (#25).
+expect 0  "ARG feeding an image ARG, all pinned" "$FIX/good/Dockerfile.arg-indirect"
+expect 0  "quoted pinned ARG default" "$FIX/good/Dockerfile.quoted-arg"
+expect 1  "a stage named after the image it pulls" "$FIX/bad/Dockerfile.self-named-stage"
+expect 1  "ARG redeclared after it was used" "$FIX/bad/Dockerfile.arg-redeclared"
+expect 1  "suffix declared after the ARG using it" "$FIX/bad/Dockerfile.arg-later-suffix"
+expect 1  "a quoted ARG name is another variable" "$FIX/bad/Dockerfile.arg-quoted-name"
+
 # One bad file among good ones must still fail: the gate is not "most files ok".
 expect 1  "one bad file mixed with good"                "$FIX/good/Dockerfile.multistage" "$FIX/bad/Dockerfile.mutable-tag"
 
@@ -64,5 +84,5 @@ fi
 echo ""
 echo "policy gate self-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1
-[ "$PASS" -eq 15 ] || { echo "expected 15 cases, ran $PASS" >&2; exit 71; }
+[ "$PASS" -eq 31 ] || { echo "expected 31 cases, ran $PASS" >&2; exit 71; }
 echo "OK"

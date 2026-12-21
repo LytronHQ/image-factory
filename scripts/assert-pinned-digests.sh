@@ -86,14 +86,28 @@ expand_args() {
     fi
     if [[ -n ${ARGMAP[$name]+set} ]]; then
       val=${ARGMAP[$name]}
-      s=${s//\$\{$name\}/$val}
-      s=${s//\$$name/$val}
+      # This occurrence only: replacing every "$A" also rewrote the start of "$AB".
+      s=${s/"${BASH_REMATCH[0]}"/"$val"}
     else
       printf '%s' "$s"
       return 2
     fi
   done
   printf '%s' "$s"
+}
+
+# arg_value <raw> - an ARG default as BuildKit stores it: quotes removed, and
+# variables expanded now, from what is declared so far (undefined is empty).
+# Expanding later let a redeclared ARG change what an earlier one meant.
+arg_value() {
+  local v=$1 i
+  if [[ $v =~ ^\'(.*)\'$ ]]; then printf '%s' "${BASH_REMATCH[1]}"; return 0; fi
+  if [[ $v =~ ^\"(.*)\"$ ]]; then v=${BASH_REMATCH[1]}; fi
+  for ((i = 0; i < 32; i++)); do
+    [[ $v =~ \$\{([A-Za-z_][A-Za-z0-9_]*)\} || $v =~ \$([A-Za-z_][A-Za-z0-9_]*) ]] || break
+    v=${v/"${BASH_REMATCH[0]}"/"${ARGMAP[${BASH_REMATCH[1]}]-}"}
+  done
+  printf '%s' "$v"
 }
 
 # check_ref <where> <raw-ref>
@@ -143,18 +157,21 @@ check_file() {
   local f=$1
   [ -r "$f" ] || die "$EX_NO_INPUT" "cannot read $f"
 
+  require_supported_syntax "$f"
+
   ARGMAP=()
   GLOBALARGS=()
   STAGEARGS=()
   STAGEMAP=()
   local n=0 froms=0
-  local lline kw rest tok t sref part
+  local lline kw rest tok name stage t sref part
   local -a toks mparts
 
   while IFS= read -r lline; do
     n=$((n + 1))
 
-    if [[ $lline =~ ^[[:space:]]*#[[:space:]]*syntax[[:space:]]*= ]]; then
+    # "#" or "//", in any case: BuildKit's frontend detection accepts all of it.
+    if [[ ${lline,,} =~ ^[[:space:]]*(#|//)[[:space:]]*syntax[[:space:]]*= ]]; then
       sref=$(trim "${lline#*=}")
       REFS_CHECKED=$((REFS_CHECKED + 1))
       if [[ $sref =~ $ZERO_DIGEST_SUFFIX ]]; then
@@ -173,16 +190,22 @@ check_file() {
     kw=""; rest=""
     read -r kw rest <<<"$lline" || true
     [ -n "$kw" ] || continue
+    # An ONBUILD trigger runs in a later stage of this same file.
+    if [ "${kw,,}" = onbuild ]; then read -r kw rest <<<"$rest" || true; fi
 
     case ${kw,,} in
       arg)
         for tok in $rest; do
+          name=${tok%%=*}
           if [ "$froms" -eq 0 ]; then
-            [[ $tok == *=* ]] && GLOBALARGS[${tok%%=*}]=${tok#*=}
+            [[ $tok == *=* ]] || continue
+            use_args global
+            GLOBALARGS[$name]=$(arg_value "${tok#*=}")
           elif [[ $tok == *=* ]]; then
-            STAGEARGS[${tok%%=*}]=${tok#*=}
-          elif [[ -n ${GLOBALARGS[$tok]+set} ]]; then
-            STAGEARGS[$tok]=${GLOBALARGS[$tok]}
+            use_args stage
+            STAGEARGS[$name]=$(arg_value "${tok#*=}")
+          elif [[ -n ${GLOBALARGS[$name]+set} ]]; then
+            STAGEARGS[$name]=${GLOBALARGS[$name]}
           fi
         done
         ;;
@@ -197,16 +220,18 @@ check_file() {
           report_violation "$f:$n" "FROM with no image reference"
           continue
         fi
-        if [ ${#toks[@]} -ge 3 ] && [ "${toks[1],,}" = "as" ]; then
-          STAGEMAP[${toks[2],,}]=1
-        fi
+        stage=""
+        if [ ${#toks[@]} -ge 3 ] && [ "${toks[1],,}" = "as" ]; then stage=${toks[2],,}; fi
         use_args global
         check_ref "$f:$n" "${toks[0]}" || true
+        # Only now: in "FROM busybox AS busybox" BuildKit pulls the image.
+        [ -z "$stage" ] || STAGEMAP[$stage]=1
         STAGEARGS=()
         ;;
       copy|run|add)
         use_args stage
         for t in $rest; do
+          t=${t//\"/}; t=${t//\'/}; t=${t//\\/}
           case $t in
             --from=*)
               check_ref "$f:$n (--from)" "${t#--from=}" || true

@@ -5,7 +5,8 @@
 # replaces that default at build time, so it gets the same rule before the
 # build starts:
 #
-#   keys *_IMAGE, *_BASE, IMAGE, BASE (in any case), and any key that names an
+#   keys *_IMAGE, *_BASE, IMAGE, BASE, BUILDKIT_SYNTAX (the frontend; in any
+#   case), and any key that names an
 #   ARG used inside an image reference of a Dockerfile given as an argument
 #     value must be <name>@sha256:<64 lowercase hex>, and not the all-zero
 #     placeholder digest
@@ -36,6 +37,7 @@ begin_audit "assert-build-args"
 declare -A IMAGE_ARGS=()
 for df in "$@"; do
   [ -r "$df" ] || die "$EX_NO_INPUT" "cannot read Dockerfile $df"
+  require_supported_syntax "$df"
   while IFS= read -r name; do
     IMAGE_ARGS[$name]=1
   done < <(dockerfile_image_arg_names "$df")
@@ -64,7 +66,7 @@ while IFS= read -r line || [ -n "$line" ]; do
   val=${line#*=}
   if [[ -z ${IMAGE_ARGS[$key]+set} ]]; then
     case ${key^^} in
-      *_IMAGE|*_BASE|IMAGE|BASE) ;;
+      *_IMAGE|*_BASE|IMAGE|BASE|BUILDKIT_SYNTAX) ;;
       *) continue ;;
     esac
   fi

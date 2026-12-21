@@ -11,8 +11,8 @@
 #       resolves that one reference and rewrites every reference to the same
 #       repository, whether or not it is already pinned.
 #
-# Reads the lines that pull an image: "# syntax=", FROM, and ARG defaults whose
-# name ends in IMAGE or BASE. Repositories are compared exactly as written, so
+# Reads the lines that pull an image: "# syntax=", FROM, and the defaults of
+# ARGs that a FROM or --from= uses as its whole reference, whatever their name. Repositories are compared exactly as written, so
 # "debian" and "docker.io/library/debian" are different here.
 #
 # Resolves with crane if it is installed, otherwise docker buildx imagetools.
@@ -89,7 +89,7 @@ decide() {
   local ref=$1 name repo digest="" d
   NEW=""
   case $ref in ''|scratch|*'$'*) return 0 ;; esac
-  [[ $ref == *[:/@]* ]] || return 0         # a bare word is a stage name
+  [[ -z ${STAGES[${ref,,}]+set} && ! $ref =~ ^[0-9]+$ ]] || return 0
   name=$(name_of "$ref")
   repo=$(repo_of "$ref")
   if [[ $ref == *@* ]]; then digest=${ref#*@}; fi
@@ -122,28 +122,69 @@ decide() {
 mapfile -t LINES < "$FILE"
 [ "${#LINES[@]}" -gt 0 ] || die "$EX_NO_INPUT" "$FILE is empty"
 
-SYNTAX_RE='^[[:space:]]*#[[:space:]]*syntax[[:space:]]*=[[:space:]]*([^[:space:]]+)'
-ARG_RE='^[[:space:]]*[Aa][Rr][Gg][[:space:]]+[A-Za-z_][A-Za-z0-9_]*([Ii][Mm][Aa][Gg][Ee]|[Bb][Aa][Ss][Ee])="?([^"[:space:]]+)'
+require_supported_syntax "$FILE"
+
+# ARGs that are a whole image reference, e.g. FROM ${BASE_IMAGE}. Going by the
+# name instead rewrote ARG DATABASE=postgres:16 (#27).
+declare -A REF_ARGS=() STAGES=()
+while IFS= read -r line; do
+  read -r kw rest <<<"$line" || true
+  if [ "${kw,,}" = onbuild ]; then read -r kw rest <<<"$rest" || true; fi
+  toks=()
+  case ${kw,,} in
+    from) for t in $rest; do if [[ $t != --* ]]; then toks+=("$t"); break; fi; done ;;
+    copy|run|add)
+      for t in $rest; do
+        case $t in
+          --from=*) toks+=("${t#--from=}") ;;
+          --mount=*) [[ ,${t#--mount=} != *,from=* ]] || { t=${t##*from=}; toks+=("${t%%,*}"); } ;;
+        esac
+      done ;;
+  esac
+  for t in ${toks[@]+"${toks[@]}"}; do
+    if [[ $t =~ ^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$ ]]; then REF_ARGS[${BASH_REMATCH[1]}]=1; fi
+  done
+done < <(read_logical_lines "$FILE")
+
+SYNTAX_RE='^[[:space:]]*(#|//)[[:space:]]*[Ss][Yy][Nn][Tt][Aa][Xx][[:space:]]*=[[:space:]]*([^[:space:]]+)'
+ARG_RE='^[[:space:]]*[Aa][Rr][Gg][[:space:]]+([A-Za-z_][A-Za-z0-9_]*)="?([^"[:space:]]+)'
 FROM_RE='^[[:space:]]*[Ff][Rr][Oo][Mm][[:space:]]+(.*)$'
 
 changed=0
 matched=0
+acc=""
 for i in "${!LINES[@]}"; do
   line=${LINES[$i]}
   ref=""
   if [[ $line =~ $SYNTAX_RE ]]; then
-    ref=${BASH_REMATCH[1]}
-  elif [[ $line =~ $ARG_RE ]]; then
     ref=${BASH_REMATCH[2]}
+  elif [[ $line =~ $ARG_RE ]]; then
+    [[ -z ${REF_ARGS[${BASH_REMATCH[1]}]+set} ]] || ref=${BASH_REMATCH[2]}
   elif [[ $line =~ $FROM_RE ]]; then
     read -ra toks <<< "${BASH_REMATCH[1]}"
     for t in ${toks[@]+"${toks[@]}"}; do
       if [[ $t != --* ]]; then ref=$t; break; fi
     done
   fi
-  [ -n "$ref" ] || continue
-
-  decide "$ref"
+  if [ -n "$ref" ]; then decide "$ref"; else NEW=""; fi
+  # A stage name exists only for the lines after the FROM that declares it.
+  # The name may be on a continuation line, so wait for the whole instruction:
+  # missing it pinned a stage name as a Docker Hub image.
+  code=${line%$'\r'}
+  [ "$i" -ne 0 ] || code=${code#$'\xef\xbb\xbf'}
+  if [[ ! $code =~ ^[[:space:]]*# ]] && { [ -z "$acc" ] || [[ ! $code =~ ^[[:space:]]*$ ]]; }; then
+    if [[ $code =~ \\[[:space:]]*$ ]]; then
+      acc+=${code%\\*}
+    else
+      if [[ $acc$code =~ $FROM_RE ]]; then
+        read -ra toks <<< "${BASH_REMATCH[1]}"
+        for ((j = 0; j + 1 < ${#toks[@]}; j++)); do
+          if [ "${toks[j],,}" = as ]; then STAGES[${toks[j+1],,}]=1; fi
+        done
+      fi
+      acc=""
+    fi
+  fi
   [ -n "$NEW" ] || continue
   matched=$((matched + 1))
   if [ "$NEW" = "$ref" ]; then

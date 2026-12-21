@@ -5,7 +5,7 @@
 # BASE_IMAGE must be a digest. The pipeline may override it with a newly built
 # base digest, and the gate rejects the override if it is not itself a digest.
 
-ARG BASE_IMAGE=ghcr.io/lytronhq/base@sha256:87a258218c5104d17500464175c95cf9553686da1cc614d3c142d2a1a08f46e5
+ARG BASE_IMAGE=ghcr.io/lytronhq/base@sha256:fd0f596c96a48276956dbe3983d942ac8ca5291784fea703e6ac20a3f479435e
 
 FROM ${BASE_IMAGE}
 

@@ -231,7 +231,11 @@ jobs:
       # `gh api repos/aquasecurity/setup-trivy/git/ref/tags/<tag>`.
       - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
       - uses: anchore/sbom-action/download-syft@v0
+      # The action's default is a Cosign with published advisories, and it has no
+      # floating v4 tag for Dependabot to propose (#28). Bump this by hand.
       - uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: v2.6.6
 
       - name: Scan the pushed image
         run: |
@@ -313,7 +317,11 @@ jobs:
           persist-credentials: false
 
       - uses: anchore/sbom-action/download-syft@v0
+      # The action's default is a Cosign with published advisories, and it has no
+      # floating v4 tag for Dependabot to propose (#28). Bump this by hand.
       - uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: v2.6.6
 
       - uses: docker/login-action@v4
         with:
