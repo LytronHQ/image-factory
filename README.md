@@ -26,7 +26,7 @@ Each of these is enforced by a job that fails the build, and by a check in
 | Guarantee | How it is enforced |
 |---|---|
 | Every image reference used to build is immutable | `scripts/assert-pinned-digests.sh` rejects any `FROM`, `COPY --from=`, `RUN --mount=from=` or `# syntax=` that is not `@sha256:<64 hex>`, including ones hidden behind `ONBUILD` or an `ARG` (resolved with BuildKit's scoping: a `FROM` sees only `ARG`s declared before the first `FROM`), rejects the all-zero placeholder digest, and refuses a non-default `# escape=` directive or a JSON frontend header |
-| A build-arg cannot smuggle in a tag | `scripts/assert-build-args.sh` requires every `*_IMAGE` / `*_BASE` / `BUILDKIT_SYNTAX` build-arg (any case), and every build-arg that names an `ARG` the Dockerfile uses in an image reference, to be `<name>@sha256:<64 lowercase hex>`, not the all-zero placeholder, before the build starts |
+| A build-arg cannot smuggle in a tag | `scripts/assert-build-args.sh` requires every `*_IMAGE` / `*_BASE` / `BUILDKIT_SYNTAX` build-arg (any case), and every build-arg that names an `ARG` the Dockerfile uses in an image reference (directly, or through another `ARG` default), to be `<name>@sha256:<64 lowercase hex>`, not the all-zero placeholder, before the build starts |
 | No fixable HIGH or CRITICAL vulnerability at build time | Trivy scans the **pushed** image pulled from the registry; fixable HIGH/CRITICAL fails the build |
 | Unfixable findings are visible, not swallowed | recorded in `unfixable.json` and printed in the job summary |
 | An accepted finding has a reason and an end date | exceptions carry `id`, `package`, `reason`, `owner` and an `expires` date as `YYYY-MM-DD`; an expired entry fails the build with exit 73 |
